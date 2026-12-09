@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Token Launch Radar — pre-token protocols ranked by implied value</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="top">
+  <p class="eyebrow">Token Launch Radar &middot; model radar-2 &middot; sealed snapshot 2026-11-14</p>
+  <h1>Token Launch Radar</h1>
+  <p class="lede">Two hundred protocols that record no token yet, ranked by what their token would be
+  worth if their record stayed as it is. Every value on this page comes from the snapshot
+  alone: TVL, seven-day growth, and how long the protocol has run with no token.</p>
+  <dl class="stats" id="stats"></dl>
+</header>
+
+<main>
+  <section class="model" aria-label="How the value is scored">
+    <h2>How a value is scored</h2>
+    <p><code>implied = TVL &times; 0.30 &times; growth &times; maturity &times; readiness</code></p>
+    <ul>
+      <li><strong>growth</strong> = 1 + clamp(7-day TVL change, &minus;50%, +100%) &times; 0.6</li>
+      <li><strong>maturity</strong> = 0.70 + min(age in days, 1460) / 1460 &times; 0.30 (age unknown: 365 days)</li>
+      <li><strong>readiness</strong> = 1.10 when a protocol has run 730+ days with no token, else 1.00</li>
+    </ul>
+    <p class="note">No name is special-cased: the same formula scores every row. A protocol that
+    already has a token trading is never ranked here — it lives in the Live section below,
+    at the market's own value.</p>
+  </section>
+
+  <section class="board" aria-label="Ranked board">
+    <h2>Ranked board <span class="count" id="rowCount"></span></h2>
+    <div class="controls">
+      <label>Search <input id="q" type="search" placeholder="name or slug" autocomplete="off"></label>
+      <label>Category <select id="cat"><option value="">All categories</option></select></label>
+      <label>Chain <select id="chain"><option value="">All chains</option></select></label>
+      <label class="check"><input id="watchOnly" type="checkbox"> Watchlist only</label>
+      <label>Sort <select id="sort">
+        <option value="rank">Rank (implied value)</option>
+        <option value="tvl">TVL, high to low</option>
+        <option value="growth">7-day change, high to low</option>
+        <option value="age">Age, oldest first</option>
+      </select></label>
+    </div>
+    <table id="board">
+      <thead><tr>
+        <th data-sort="rank">#</th><th>Protocol</th><th>Category</th><th>Chains</th>
+        <th data-sort="tvl">TVL</th><th data-sort="growth">7d</th><th data-sort="age">Age</th>
+        <th data-sort="rank">Implied value</th>
+      </tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <p class="hint">Click a row for the protocol's detail view and its farm plan.</p>
+  </section>
+
+  <section class="detail" id="detail" hidden aria-label="Protocol detail">
+    <button id="back" type="button">&larr; Back to the board</button>
+    <div id="detailBody"></div>
+  </section>
+
+  <section class="live" aria-label="Live tokens">
+    <h2>Already trading — not launch candidates</h2>
+    <p>These protocols record a token that already trades, so the board shows the market's
+    own capitalisation, never a model value. They are here so the radar's boundary is visible.</p>
+    <table id="liveTable">
+      <thead><tr><th>Protocol</th><th>Category</th><th>TVL</th><th>Market cap</th><th>7d</th></tr></thead>
+      <tbody id="liveRows"></tbody>
+    </table>
+  </section>
+
+  <section class="method" aria-label="Method and limits">
+    <h2>Method and limits</h2>
+    <ul>
+      <li>The board covers all 40 protocols on the snapshot's watchlist, plus the 160
+      highest-TVL pre-token protocols below the $50,000,000 floor that are not an exchange,
+      a bridge or a versioned pool. A staking protocol below the floor stays in: its record
+      names no token, though its receipt token may trade under another name.</li>
+      <li>&ldquo;Records no token&rdquo; means the snapshot's record carries no market cap,
+      CoinGecko id or symbol — it is not proof the protocol has no token.</li>
+      <li>Implied value is this radar's own claim from the snapshot's figures. It is not a
+      prediction of whether or when a token is issued, and not financial advice.</li>
+      <li>Farm plans are built from each protocol's own category, chains, TVL and age.
+      Costs are estimates for one position; gas varies by chain and by day.</li>
+      <li>Data: DefiLlama public API, fetched once and sealed as the snapshot. Nothing on
+      this page uses the network.</li>
+    </ul>
+  </section>
+</main>
+
+<footer>
+  <p>Token Launch Radar &middot; model radar-2 &middot; snapshot as of <span id="asOf"></span> &middot;
+  implied values are the model's own claims, never a promise of a launch.</p>
+</footer>
+<script src="../data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
