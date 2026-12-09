@@ -71,6 +71,19 @@
   fillSelect($('cat'), cats);
   fillSelect($('chain'), chains);
 
+  // ---- multiples ----
+  var M = R.multiples || null;
+  if (M && Array.isArray(M.table)) {
+    $('multNote').textContent = 'Each multiple is the median market cap per dollar of TVL of the ' +
+      M.global_comps + ' live-token protocols in this snapshot. Global median ' + num(M.global_multiple, 4) +
+      '; ' + M.global_board_rows + ' of ' + rows.length + ' board rows sit in categories with fewer than two live tokens and use it.';
+    $('multRows').innerHTML = M.table.map(function (m) {
+      return '<tr><td>' + esc(m.category) + '</td><td class="num">' + m.live_comps + '</td>' +
+        '<td class="num">' + num(m.multiple, 4) + '</td><td>' + (m.source === 'category' ? 'Category median' : 'Global median') + '</td>' +
+        '<td class="num">' + m.board_rows + '</td></tr>';
+    }).join('');
+  }
+
   // ---- filtering and sorting ----
   function filtered() {
     var q = state.q.trim().toLowerCase();
@@ -93,9 +106,11 @@
 
   function renderRows() {
     var list = filtered();
+    var maxImplied = rows.length ? rows[0].implied_value_usd : 1;
     $('rowCount').textContent = '— ' + list.length + ' of ' + rows.length + ' shown';
     $('rows').innerHTML = list.map(function (r) {
       var badge = watchSlugs.has(r.slug) ? '<span class="badge">Watchlist</span>' : '';
+      var bar = Math.max(2, Math.round(r.implied_value_usd / maxImplied * 100));
       return '<tr data-slug="' + esc(r.slug) + '">' +
         '<td class="rank">' + r.rank + '</td>' +
         '<td><strong>' + esc(r.name) + '</strong>' + badge + '<br><span class="flat">' + esc(r.slug) + '</span></td>' +
@@ -104,11 +119,23 @@
         '<td class="num">' + money(r.tvl_usd) + '</td>' +
         '<td class="num">' + pct(r.change_7d) + '</td>' +
         '<td class="num">' + age(r.age_days) + '</td>' +
-        '<td class="num"><strong>' + money(r.implied_value_usd) + '</strong></td></tr>';
+        '<td class="num"><strong>' + money(r.implied_value_usd) + '</strong><span class="valbar" style="width:' + bar + '%"></span></td></tr>';
     }).join('') || '<tr><td colspan="8">Nothing matches these filters.</td></tr>';
   }
 
   // ---- detail view ----
+  function riskFor(r) {
+    var c = (r.category || '').toLowerCase();
+    if (c.indexOf('lend') >= 0 || c.indexOf('cdp') >= 0 || c.indexOf('collateral') >= 0 || c.indexOf('borrow') >= 0) return 'Main risk: a sharp price move can liquidate a borrow — keep the loan small and watch the health factor.';
+    if (c.indexOf('perpetual') >= 0 || c.indexOf('perp') >= 0 || c.indexOf('derivative') >= 0 || c.indexOf('options') >= 0) return 'Main risk: leverage cuts both ways — a small hedged trade limits the loss to the margin posted.';
+    if (c.indexOf('dex') >= 0) return 'Main risk: impermanent loss if the pool ratio moves — a narrow range or a stable pair lowers it.';
+    if (c.indexOf('liquid staking') >= 0 || c.indexOf('restak') >= 0 || c.indexOf('staking') >= 0) return 'Main risk: the receipt token can trade below its peg and unstaking can take days — do not stake funds you may need at once.';
+    if (c.indexOf('stable') >= 0) return 'Main risk: a stable asset can depeg — check what backs it before minting.';
+    if (c.indexOf('bridge') >= 0) return 'Main risk: a bridge holds the bridged funds — move only what the farm needs.';
+    if (c.indexOf('insurance') >= 0) return 'Main risk: cover pays only for the events its policy names — read the terms before buying.';
+    if (c.indexOf('rwa') >= 0) return 'Main risk: the yield depends on off-chain assets — check who holds them and how they are audited.';
+    return 'Main risk: smart-contract risk — the position is only as safe as the protocol\'s code and its audits.';
+  }
   function showDetail(slug) {
     var r = null;
     for (var i = 0; i < rows.length; i++) if (rows[i].slug === slug) { r = rows[i]; break; }
@@ -124,12 +151,18 @@
       '<div><dt>Implied value</dt><dd>' + money(r.implied_value_usd) + '</dd></div>' +
       '<div><dt>Rank</dt><dd>#' + r.rank + ' of ' + rows.length + '</dd></div>' +
       '<div><dt>TVL</dt><dd>' + money(r.tvl_usd) + '</dd></div>' +
+      '<div><dt>Category &times;</dt><dd>' + num(r.category_multiple, 4) + ' <span class="flat">' + (r.multiple_source === 'category' ? r.multiple_comps + ' live tokens' : 'global median') + '</span></dd></div>' +
       '<div><dt>7-day change</dt><dd>' + (r.change_7d == null ? '—' : (r.change_7d > 0 ? '+' : '') + r.change_7d.toFixed(1) + '%') + '</dd></div>' +
       '<div><dt>Age, no token</dt><dd>' + age(r.age_days) + '</dd></div>' +
       '<div><dt>Growth &times;</dt><dd>' + num(r.growth_multiplier) + '</dd></div>' +
       '<div><dt>Maturity &times;</dt><dd>' + num(r.maturity_multiplier) + '</dd></div>' +
       '<div><dt>Readiness &times;</dt><dd>' + num(r.readiness_multiplier) + '</dd></div>' +
       '</dl>' +
+      '<p class="calc">' + money(r.tvl_usd) + ' TVL &times; ' + num(r.category_multiple, 4) +
+      ' (' + (r.multiple_source === 'category' ? 'category median, ' + r.multiple_comps + ' live tokens' : 'global median') +
+      ') &times; ' + num(r.growth_multiplier) + ' growth &times; ' + num(r.maturity_multiplier) +
+      ' maturity &times; ' + num(r.readiness_multiplier) + ' readiness = <strong>' + money(r.implied_value_usd) + '</strong></p>' +
+      '<p class="note">' + riskFor(r) + '</p>' +
       '<h4>Farm plan — seven steps</h4><ol>' + steps + '</ol>' +
       '<p class="note">Steps are built from this protocol\'s own category, chains, TVL and age. ' +
       'Costs are estimates for one position; check the protocol\'s own page before you move funds.</p>';

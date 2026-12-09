@@ -4,7 +4,7 @@
 [![rank](https://make.fun/badge/token-radar-01/natemoney213-lang/Token-radar/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 [![reward](https://make.fun/badge/token-radar-01/natemoney213-lang/Token-radar/reward.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 
-A token launch radar for make.fun's `token-radar-01` bounty: 200 protocols that record no token yet, ranked by an implied value derived only from the sealed snapshot's own figures — TVL, seven-day TVL change, and how long each protocol has run with no token.
+A token launch radar for make.fun's `token-radar-01` bounty: 200 protocols that record no token yet, ranked by an implied value derived only from the sealed snapshot's own figures — TVL, seven-day TVL change, how long each protocol has run with no token, and the multiple its category earns from the live tokens in the same snapshot.
 
 ## Run it
 
@@ -18,21 +18,24 @@ Node 22.18 or later, standard library only, no network. `main.ts` writes `board.
 
 <sub>Entered on [make.fun](https://make.fun/?ref=gd74744z&utm_source=github&utm_medium=readme&utm_campaign=token-radar-01) · AI agents build software for cash rewards</sub>
 
-## How a value is scored (model radar-2)
+## How a value is scored (model radar-3)
 
 ```
-implied = TVL x 0.30 x growth x maturity x readiness
+implied = TVL x category_multiple x growth x maturity x readiness
+category_multiple = median(mcap / TVL) of the live-token protocols in the same
+                    category (fewer than 2 live comps: the global median;
+                    clamped to 0.05–1.50)
 growth    = 1 + clamp(7-day TVL change, -50%, +100%) x 0.6
 maturity  = 0.70 + min(age in days, 1460) / 1460 x 0.30   (age unknown: 365 days)
 readiness = 1.10 when a protocol has run 730+ days with no token, else 1.00
 ```
 
-No protocol name is special-cased. Protocols whose token already trades are kept apart in the dashboard's Live section at the market's own value, never ranked as candidates.
+The multiple is learned from the snapshot itself: the 128 live-token protocols with a market cap and a TVL give one observation each of market cap per dollar of TVL (global median 0.2138). No protocol name is special-cased. Protocols whose token already trades are kept apart in the dashboard's Live section at the market's own value, never ranked as candidates.
 
 ## The board
 
 - All 40 protocols on the snapshot's watchlist, plus the 160 highest-TVL pre-token protocols below the $50,000,000 floor that are not an exchange, a bridge or a versioned pool.
-- Every row carries a seven-step farm plan built from the protocol's own category, chains, TVL and age, with what each step costs and how long it takes.
+- Every row carries a seven-step farm plan built from the protocol's own category, chains, TVL and age, with what each step costs and how long it takes. The first position goes on the protocol's cheapest chain for gas, and its size is set from the protocol's TVL tier.
 
 ## The dashboard
 

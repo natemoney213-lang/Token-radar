@@ -108,6 +108,21 @@ td.num, th.num { text-align: right; }
 .up { color: var(--good); }
 .down { color: var(--bad); }
 .flat { color: var(--muted); }
+.valbar {
+  display: block;
+  height: 4px;
+  background: var(--accent2);
+  border-radius: 2px;
+  margin: 5px 0 0 auto;
+}
+.calc {
+  background: var(--panel2);
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.multiples p { color: var(--muted); }
 .hint { color: var(--faint); font-size: 13px; }
 .detail {
   background: var(--panel);

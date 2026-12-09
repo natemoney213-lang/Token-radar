@@ -8,26 +8,41 @@
 </head>
 <body>
 <header class="top">
-  <p class="eyebrow">Token Launch Radar &middot; model radar-2 &middot; sealed snapshot 2026-11-14</p>
+  <p class="eyebrow">Token Launch Radar &middot; model radar-3 &middot; sealed snapshot 2026-11-14</p>
   <h1>Token Launch Radar</h1>
   <p class="lede">Two hundred protocols that record no token yet, ranked by what their token would be
   worth if their record stayed as it is. Every value on this page comes from the snapshot
-  alone: TVL, seven-day growth, and how long the protocol has run with no token.</p>
+  alone: TVL, seven-day growth, how long the protocol has run with no token — and the
+  multiple each category earns, learned from the tokens in this snapshot that already trade.</p>
   <dl class="stats" id="stats"></dl>
 </header>
 
 <main>
   <section class="model" aria-label="How the value is scored">
     <h2>How a value is scored</h2>
-    <p><code>implied = TVL &times; 0.30 &times; growth &times; maturity &times; readiness</code></p>
+    <p><code>implied = TVL &times; category_multiple &times; growth &times; maturity &times; readiness</code></p>
     <ul>
+      <li><strong>category_multiple</strong> = the median market cap per dollar of TVL of the
+      live-token protocols in the same category — see the table below. A category with
+      fewer than two live tokens falls back to the global median, and every multiple is
+      clamped to 0.05–1.50.</li>
       <li><strong>growth</strong> = 1 + clamp(7-day TVL change, &minus;50%, +100%) &times; 0.6</li>
       <li><strong>maturity</strong> = 0.70 + min(age in days, 1460) / 1460 &times; 0.30 (age unknown: 365 days)</li>
       <li><strong>readiness</strong> = 1.10 when a protocol has run 730+ days with no token, else 1.00</li>
     </ul>
-    <p class="note">No name is special-cased: the same formula scores every row. A protocol that
+    <p class="note">No name is special-cased: the same formula scores every row, and the multiple
+    comes from the market's own live tokens, never from an assumed number. A protocol that
     already has a token trading is never ranked here — it lives in the Live section below,
     at the market's own value.</p>
+  </section>
+
+  <section class="multiples" aria-label="Category multiples">
+    <h2>Category multiples — learned from live tokens</h2>
+    <p class="note" id="multNote"></p>
+    <table id="multTable">
+      <thead><tr><th>Category</th><th>Live tokens</th><th>Median multiple</th><th>Source</th><th>Board rows</th></tr></thead>
+      <tbody id="multRows"></tbody>
+    </table>
   </section>
 
   <section class="board" aria-label="Ranked board">
@@ -90,7 +105,7 @@
 </main>
 
 <footer>
-  <p>Token Launch Radar &middot; model radar-2 &middot; snapshot as of <span id="asOf"></span> &middot;
+  <p>Token Launch Radar &middot; model radar-3 &middot; snapshot as of <span id="asOf"></span> &middot;
   implied values are the model's own claims, never a promise of a launch.</p>
 </footer>
 <script src="../data.js"></script>

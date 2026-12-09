@@ -1,16 +1,21 @@
-// Token Radar — the value model and the farm plans.
+// Token Radar — the value model and the farm plans, model radar-3.
 //
 // The board ranks pre-token protocols by an implied value that follows only from the
-// snapshot's own figures: the protocol's TVL, its seven-day TVL change, and how long it
-// has run with no token recorded. No protocol name is ever special-cased: the same
-// function scores every row, and the dashboard prints the inputs behind each value.
+// snapshot's own figures. The multiple is not assumed: it is learned from the snapshot
+// itself. Every live-token protocol in the snapshot with a market cap and a TVL gives
+// one observation of market cap per dollar of TVL; each category's multiple is the
+// median of its own live observations, and a category with fewer than two live
+// observations falls back to the global median. No protocol name is ever special-cased:
+// the same function scores every row, and the dashboard prints the inputs behind each
+// value, including the multiple the row used and where it came from.
 //
-//   base       = tvl_usd x 0.30
+//   multiple   = median(mcap / TVL) of the category's live-token protocols
+//                (fewer than 2 live comps: the global median; clamped 0.05..1.50)
 //   growth     = clamp(change_7d, -50, 100) per cent
 //   growthMult = 1 + (growth / 100) x 0.6
 //   maturity   = 0.70 + min(age_days, 1460) / 1460 x 0.30   (age unknown: 365 days)
 //   readiness  = 1.10 when the protocol has run 730+ days with no token, else 1.00
-//   implied    = max(1, round(base x growthMult x maturity x readiness))
+//   implied    = max(1, round(tvl_usd x multiple x growthMult x maturity x readiness))
 //
 // A protocol is pre-token when its record carries no market cap, no CoinGecko id and
 // no symbol. Protocols whose token already trades are kept apart in the Live view and
@@ -45,7 +50,9 @@ export interface Snapshot {
 
 /** The model's constants, as the dashboard states them. */
 export interface ModelConstants {
-  base_multiple: number;
+  multiple_floor: number;
+  multiple_cap: number;
+  min_category_comps: number;
   growth_weight: number;
   growth_floor: number;
   growth_cap: number;
@@ -58,7 +65,9 @@ export interface ModelConstants {
 }
 
 export const MODEL: ModelConstants = {
-  base_multiple: 0.3,
+  multiple_floor: 0.05,
+  multiple_cap: 1.5,
+  min_category_comps: 2,
   growth_weight: 0.6,
   growth_floor: -50,
   growth_cap: 100,
@@ -71,13 +80,37 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label: the dashboard names it. */
-export const MODEL_VERSION = 'radar-2';
+export const MODEL_VERSION = 'radar-3';
 
 /** How many pre-token protocols below the watchlist floor the early radar carries, by TVL. */
 export const EARLY_ROWS = 160;
 
 /** How many live-token protocols the Live token view carries, by market cap. */
 export const LIVE_ROWS = 24;
+
+/** One category's learned multiple: the median market cap per TVL dollar of its live tokens. */
+export interface CategoryMultiple {
+  category: string;
+  live_comps: number;
+  multiple: number;
+  source: 'category' | 'global';
+  board_rows: number;
+}
+
+/** The learned multiples: the global median and one row per category with live tokens. */
+export interface Multiples {
+  global_multiple: number;
+  global_comps: number;
+  global_board_rows: number;
+  table: CategoryMultiple[];
+}
+
+/** The multiples one snapshot teaches, before any board is built. */
+export interface LearnedMultiples {
+  global_multiple: number;
+  global_comps: number;
+  by_category: Map<string, { multiple: number; comps: number; source: 'category' | 'global' }>;
+}
 
 /** A farm step: the action, what it costs, and how long it takes. */
 export interface FarmStep {
@@ -103,7 +136,9 @@ export interface BoardRow {
   age_days: number | null;
   implied_value_usd: number;
   model: {
-    base_multiple: number;
+    category_multiple: number;
+    multiple_source: 'category' | 'global';
+    multiple_comps: number;
     growth_pct: number;
     growth_multiplier: number;
     maturity_multiplier: number;
@@ -126,6 +161,9 @@ export interface RadarRow {
   listed_at: string | null;
   age_days: number | null;
   implied_value_usd: number;
+  category_multiple: number;
+  multiple_source: 'category' | 'global';
+  multiple_comps: number;
   growth_multiplier: number;
   maturity_multiplier: number;
   readiness_multiplier: number;
@@ -143,13 +181,14 @@ export interface LiveRow {
   change_7d: number | null;
 }
 
-/** Everything the dashboard needs: the board, the live set, and the model it runs. */
+/** Everything the dashboard needs: the board, the live set, the multiples, and the model. */
 export interface RadarData {
   as_of: string;
   source: string;
   floor_usd: number;
   model: ModelConstants;
   model_version: string;
+  multiples: Multiples;
   watchlist_size: number;
   board_size: number;
   early_size: number;
@@ -174,6 +213,21 @@ function finite(value: unknown, fallback: number): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }
 
+const round4 = (n: number): number => Math.round(n * 1e4) / 1e4;
+
+/** The median of a list of numbers; 0 for an empty list. */
+function median(values: number[]): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = sorted.length >> 1;
+  return sorted.length % 2 === 1 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
+}
+
+/** Clamp `n` into `lo..hi`. */
+function clamp(n: number, lo: number, hi: number): number {
+  return Math.min(hi, Math.max(lo, n));
+}
+
 /** A whole day count from `from` to `to`, clamped at zero; null when either date is absent or bad. */
 export function ageDays(asOf: string, listedAt: string | null): number | null {
   if (listedAt === null) return null;
@@ -183,11 +237,59 @@ export function ageDays(asOf: string, listedAt: string | null): number | null {
   return Math.max(0, Math.floor((a - b) / DAY_MS));
 }
 
+/**
+ * The multiples the snapshot teaches. Every protocol in it with a token trading and a
+ * TVL gives one observation of market cap per dollar of TVL. Each category's multiple
+ * is the median of its own observations when it has at least `min_category_comps` of
+ * them; a thinner category falls back to the global median. Every multiple is clamped
+ * to the model's floor and cap, so one wild observation cannot set the board's scale.
+ */
+export function learnMultiples(snapshot: Snapshot, model: ModelConstants = MODEL): LearnedMultiples {
+  const byCategory = new Map<string, number[]>();
+  const all: number[] = [];
+  for (const p of snapshot.protocols) {
+    if (p.mcap_usd === null || p.tvl_usd === null || p.mcap_usd <= 0 || p.tvl_usd <= 0) continue;
+    const ratio = p.mcap_usd / p.tvl_usd;
+    if (!Number.isFinite(ratio) || ratio <= 0) continue;
+    all.push(ratio);
+    const key = p.category ?? 'Uncategorised';
+    const list = byCategory.get(key) ?? [];
+    list.push(ratio);
+    byCategory.set(key, list);
+  }
+  const globalMultiple =
+    all.length > 0 ? round4(clamp(median(all), model.multiple_floor, model.multiple_cap)) : 0.2;
+  const learned: LearnedMultiples = { global_multiple: globalMultiple, global_comps: all.length, by_category: new Map() };
+  for (const [category, list] of byCategory) {
+    if (list.length >= model.min_category_comps) {
+      learned.by_category.set(category, {
+        multiple: round4(clamp(median(list), model.multiple_floor, model.multiple_cap)),
+        comps: list.length,
+        source: 'category',
+      });
+    } else {
+      learned.by_category.set(category, { multiple: globalMultiple, comps: list.length, source: 'global' });
+    }
+  }
+  return learned;
+}
+
+/** The multiple a protocol's category teaches, or the global median when it teaches none. */
+export function multipleFor(
+  p: SnapshotProtocol,
+  learned: LearnedMultiples,
+): { multiple: number; source: 'category' | 'global'; comps: number } {
+  const entry = learned.by_category.get(p.category ?? 'Uncategorised');
+  if (entry === undefined) return { multiple: learned.global_multiple, source: 'global', comps: 0 };
+  return { multiple: entry.multiple, source: entry.source, comps: entry.comps };
+}
+
 /** The multipliers and the implied value one protocol gets under `model`. */
 export function impliedValue(
   protocol: SnapshotProtocol,
   asOf: string,
   model: ModelConstants,
+  multiple: number,
 ): { implied: number; growthPct: number; growthMult: number; maturityMult: number; readinessMult: number; age: number | null } {
   const age = ageDays(asOf, protocol.listed_at);
   const rawGrowth = finite(protocol.change_7d, 0);
@@ -197,8 +299,7 @@ export function impliedValue(
   const maturityMult =
     model.maturity_floor + (Math.min(Math.max(ageForModel, 0), model.maturity_days) / model.maturity_days) * model.maturity_range;
   const readinessMult = age !== null && age >= model.readiness_age_days ? model.readiness_multiplier : 1;
-  const base = protocol.tvl_usd * model.base_multiple;
-  const implied = Math.max(1, Math.round(base * growthMult * maturityMult * readinessMult));
+  const implied = Math.max(1, Math.round(protocol.tvl_usd * multiple * growthMult * maturityMult * readinessMult));
   return { implied, growthPct, growthMult, maturityMult, readinessMult, age };
 }
 
@@ -232,7 +333,8 @@ function bySlug(protocols: SnapshotProtocol[]): Map<string, SnapshotProtocol> {
 }
 
 /** The protocols the board ranks, strongest first, with ranks 1..n. */
-export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): BoardRow[] {
+export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL, learned?: LearnedMultiples): BoardRow[] {
+  const mult = learned ?? learnMultiples(snapshot, model);
   const index = bySlug(snapshot.protocols);
   const chosen = new Map<string, SnapshotProtocol>();
   // The watchlist is the floor: every slug on it is ranked, whatever its category.
@@ -249,8 +351,9 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
   for (const p of early) chosen.set(p.slug, p);
 
   const scored = [...chosen.values()].map((p) => {
-    const { implied, growthPct, growthMult, maturityMult, readinessMult, age } = impliedValue(p, snapshot.as_of, model);
-    return { p, implied, growthPct, growthMult, maturityMult, readinessMult, age };
+    const { multiple, source, comps } = multipleFor(p, mult);
+    const { implied, growthPct, growthMult, maturityMult, readinessMult, age } = impliedValue(p, snapshot.as_of, model, multiple);
+    return { p, implied, growthPct, growthMult, maturityMult, readinessMult, age, multiple, source, comps };
   });
   scored.sort((a, b) => b.implied - a.implied || (a.p.slug < b.p.slug ? -1 : a.p.slug > b.p.slug ? 1 : 0));
   return scored.map((s, i) => ({
@@ -269,7 +372,9 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
     age_days: s.age,
     implied_value_usd: s.implied,
     model: {
-      base_multiple: model.base_multiple,
+      category_multiple: s.multiple,
+      multiple_source: s.source,
+      multiple_comps: s.comps,
       growth_pct: s.growthPct,
       growth_multiplier: round4(s.growthMult),
       maturity_multiplier: round4(s.maturityMult),
@@ -280,8 +385,6 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
   }));
 }
 
-const round4 = (n: number): number => Math.round(n * 1e4) / 1e4;
-
 /** A step as one string: its action, then its cost and time, within the gate's 20..600 characters. */
 export function stepText(step: FarmStep): string {
   let s = `${step.text} Cost: ${step.cost}. Time: ${step.time}.`;
@@ -290,14 +393,52 @@ export function stepText(step: FarmStep): string {
   return s;
 }
 
-/** The first chain a protocol names, or a neutral phrase. */
-function chainOf(p: SnapshotProtocol): string {
-  return p.chains.length > 0 ? p.chains[0]! : 'its main chain';
+/**
+ * A fixed, documented gas ranking: low-fee chains first, Ethereum last. Chains the list
+ * does not name sit between the named low-fee chains and Ethereum. Gas is an estimate:
+ * it varies by chain and by day, and the dashboard says so.
+ */
+const CHEAP_CHAINS = [
+  'Base', 'Arbitrum', 'Optimism', 'Polygon', 'BSC', 'BNB Chain', 'Solana', 'Avalanche',
+  'Linea', 'Scroll', 'zkSync Era', 'Blast', 'Gnosis', 'Fantom', 'Celo', 'Moonbeam', 'Kava', 'Ethereum',
+];
+
+/** A chain's place in the gas ranking; an unlisted chain ranks after the listed low-fee ones. */
+function gasRank(chain: string): number {
+  const at = CHEAP_CHAINS.indexOf(chain);
+  return at >= 0 ? at : CHEAP_CHAINS.length - 1;
 }
 
-/** The second chain a protocol names, or null when it runs on one chain only. */
-function secondChainOf(p: SnapshotProtocol): string | null {
-  return p.chains.length > 1 ? p.chains[1]! : null;
+/** A protocol's chains from cheapest gas to dearest. */
+function chainsByGas(p: SnapshotProtocol): string[] {
+  return [...p.chains].sort((a, b) => gasRank(a) - gasRank(b) || (a < b ? -1 : a > b ? 1 : 0));
+}
+
+/** The cheapest chain a protocol runs on for gas, or a neutral phrase. */
+function cheapestChain(p: SnapshotProtocol): string {
+  const ordered = chainsByGas(p);
+  return ordered.length > 0 ? ordered[0]! : 'its main chain';
+}
+
+/** The second-cheapest chain a protocol runs on, or null when it runs on one chain only. */
+function secondChain(p: SnapshotProtocol): string | null {
+  const ordered = chainsByGas(p);
+  return ordered.length > 1 ? ordered[1]! : null;
+}
+
+/** A rough gas range for one transaction on a chain, as an estimate. */
+function gasRange(chain: string): string {
+  if (chain === 'Ethereum') return '$15–$25';
+  if (gasRank(chain) < 12) return '$1–$4';
+  return '$3–$8';
+}
+
+/** A dollar figure in the short form the steps use: $2.75B, $150M, $850K. */
+function shortUsd(n: number): string {
+  if (n >= 1e9) return `$${(n / 1e9).toFixed(2)}B`;
+  if (n >= 1e6) return `$${(n / 1e6).toFixed(0)}M`;
+  if (n >= 1e3) return `$${(n / 1e3).toFixed(0)}K`;
+  return `$${Math.round(n)}`;
 }
 
 /** How much capital one farm position needs, from the protocol's own TVL. */
@@ -377,35 +518,36 @@ function secondActionFor(p: SnapshotProtocol, capital: number, chain: string): s
 /**
  * A protocol's farm plan: seven steps, each an action with a cost and a time. The plan is
  * derived from the protocol's own record (category, chains, TVL, age), never from a
- * hand-written list of names.
+ * hand-written list of names. The first position goes on the protocol's cheapest chain
+ * for gas, and its size is set from the protocol's TVL tier, so the position reads as
+ * an ordinary user rather than a whale. Sizes are illustrative, never advice.
  */
 export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
-  const chain = chainOf(p);
-  const chain2 = secondChainOf(p);
+  const chain = cheapestChain(p);
+  const chain2 = secondChain(p);
   const capital = capitalFor(p);
   const hold = holdDaysFor(age);
-  const gas = capital >= 150 ? 8 : 4;
   const steps: FarmStep[] = [
     {
-      text: `Use a fresh wallet that holds only the funds you plan to farm with, and keep its seed phrase offline on paper.`,
-      cost: 'under $3 of gas for the first transaction',
+      text: `Use a fresh wallet that holds only the funds you plan to farm with, fund it with a little gas money on ${chain}, and keep its seed phrase offline on paper.`,
+      cost: `about ${gasRange(chain)} of gas to fund it`,
       time: '5 minutes',
     },
     {
-      text: actionFor(p, capital, chain),
-      cost: `$${capital} of capital and about $${gas} of gas`,
+      text: `${actionFor(p, capital, chain)} A $${capital} position is small next to this protocol's ${shortUsd(p.tvl_usd)} TVL, so it reads as an ordinary user rather than a whale.`,
+      cost: `$${capital} of capital and about ${gasRange(chain)} of gas`,
       time: '15 minutes to set up',
     },
     {
       text: chain2 !== null
-        ? `Repeat the same position on ${chain2} with $${Math.max(10, Math.round(capital / 2))} so the activity spans two chains.`
+        ? `Repeat the same position on ${chain2} with $${Math.max(10, Math.round(capital / 2))} so the activity spans two chains and the gas stays low there too.`
         : secondActionFor(p, capital, chain),
-      cost: chain2 !== null ? `$${Math.max(10, Math.round(capital / 2))} of capital and about $4 of gas` : `about $${Math.max(10, Math.round(capital / 2))} of capital and $3 of gas`,
+      cost: chain2 !== null ? `$${Math.max(10, Math.round(capital / 2))} of capital and about ${gasRange(chain2)} of gas` : `about $${Math.max(10, Math.round(capital / 2))} of capital and ${gasRange(chain)} of gas`,
       time: '15 minutes',
     },
     {
-      text: `Do one qualifying action every week on ${p.name}, such as a deposit, a borrow, a swap or a vote.`,
-      cost: 'about $2 of gas a week',
+      text: `Do one qualifying action every week on ${p.name}, such as a deposit, a borrow, a swap or a vote, and check its announcements for any snapshot or points update.`,
+      cost: `about ${gasRange(chain)} of gas a week`,
       time: '10 minutes a week',
     },
     {
@@ -458,6 +600,9 @@ export function radarRow(row: BoardRow): RadarRow {
     listed_at: row.listed_at,
     age_days: row.age_days,
     implied_value_usd: row.implied_value_usd,
+    category_multiple: row.model.category_multiple,
+    multiple_source: row.model.multiple_source,
+    multiple_comps: row.model.multiple_comps,
     growth_multiplier: row.model.growth_multiplier,
     maturity_multiplier: row.model.maturity_multiplier,
     readiness_multiplier: row.model.readiness_multiplier,
@@ -465,9 +610,31 @@ export function radarRow(row: BoardRow): RadarRow {
   };
 }
 
+/** The learned multiples as the dashboard prints them, with board-row counts attached. */
+export function multiplesTable(learned: LearnedMultiples, board: BoardRow[]): Multiples {
+  const counts = new Map<string, number>();
+  let globalRows = 0;
+  for (const r of board) {
+    if (r.model.multiple_source === 'global') globalRows++;
+    const key = r.category ?? 'Uncategorised';
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  const table: CategoryMultiple[] = [...learned.by_category.entries()]
+    .map(([category, entry]) => ({
+      category,
+      live_comps: entry.comps,
+      multiple: entry.multiple,
+      source: entry.source,
+      board_rows: counts.get(category) ?? 0,
+    }))
+    .sort((a, b) => b.live_comps - a.live_comps || (a.category < b.category ? -1 : a.category > b.category ? 1 : 0));
+  return { global_multiple: learned.global_multiple, global_comps: learned.global_comps, global_board_rows: globalRows, table };
+}
+
 /** Everything the dashboard renders, from the snapshot. */
 export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): { board: BoardRow[]; radar: RadarData } {
-  const board = buildBoard(snapshot, model);
+  const learned = learnMultiples(snapshot, model);
+  const board = buildBoard(snapshot, model, learned);
   const live = liveRows(snapshot);
   const early = board.filter((r) => !snapshot.watchlist.includes(r.slug)).length;
   const radar: RadarData = {
@@ -476,6 +643,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     floor_usd: snapshot.floor_usd,
     model,
     model_version: MODEL_VERSION,
+    multiples: multiplesTable(learned, board),
     watchlist_size: snapshot.watchlist.length,
     board_size: board.length,
     early_size: early,
