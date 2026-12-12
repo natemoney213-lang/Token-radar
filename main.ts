@@ -1,7 +1,7 @@
 // Token Radar entry point (Node 22, standard library only).
 //
-// Reads the sealed snapshot from /input/snapshot.json (or --input <file|dir>), scores
-// every pre-token protocol with the model in lib/model.ts, writes the ranked board to
+// Reads the sealed snapshot from /input/snapshot.json (or --input <file|dir>), audits
+// all 758 records and scores clean candidates with lib/model.ts, writes the board to
 // /output/board.json and the dashboard's data to /output/data.js, copies this
 // repository's dashboard/ and screenshots/ into /output, and writes /output/dossier.json
 // with the vendored make.fun library. The program is deterministic: two runs on the
@@ -83,6 +83,6 @@ for (const name of shots) {
 writeFileSync(join(out, 'dossier.json'), buildDossier(out, { text_max_bytes: TEXT_MAX_BYTES, screenshots: SCREENSHOT_CAPS, dashboard: { max_files: 400, max_bytes: 4_194_304 } }));
 
 process.stdout.write(
-  `token radar: ${snapshot.protocols.length} protocols, ${snapshot.watchlist.length} on the watchlist, ${board.length} rows scored (${radar.early_size} early, ${radar.live_size} live set aside)\n` +
+  `token radar v4: ${radar.universe.total} accounted for = ${radar.universe.ranked} ranked + ${radar.universe.recorded_token} recorded-token + ${radar.universe.structural_exclusion} structural; watchlist ${radar.universe.watchlist}/${radar.universe.watchlist}\n` +
     `token radar: wrote ${join(out, 'board.json')}, ${join(out, 'data.js')}, ${join(out, 'dashboard')} (${dashFiles.length} files), ${join(out, 'screenshots')} (${shots.length} images) and ${join(out, 'dossier.json')}\n`,
 );
